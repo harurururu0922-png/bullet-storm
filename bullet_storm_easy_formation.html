@@ -1,0 +1,260 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#080d20">
+<title>BULLET STORM — EASY FORMATION</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;padding:16px;background:#10162a;color:#f3f5ff;font-family:system-ui,-apple-system,sans-serif}
+  main{max-width:480px;margin:0 auto;display:flex;flex-direction:column;gap:12px}
+  .hud{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:14px;font-weight:700}
+  canvas{display:block;width:100%;aspect-ratio:3/4;background:#080d20;border:2px solid #46527d;border-radius:12px;touch-action:none}
+  .controls{display:flex;justify-content:center;gap:8px}
+  button{border:1px solid #59617c;border-radius:10px;padding:11px 16px;font-size:15px;font-weight:700;background:#222b46;color:white}
+  button.primary{background:#5145cd;border-color:#5145cd}
+  .hint{font-size:12px;color:#bdc5df;text-align:center}
+  #message{text-align:center;font-size:14px;font-weight:600;min-height:22px}
+</style>
+</head>
+<body>
+<main>
+  <div class="hud">
+    <span>❤️ HP: <b id="hp">5</b></span>
+    <span>⭐ SCORE: <b id="score">0</b></span>
+    <span>👾 <b id="wave">通常攻撃</b></span>
+  </div>
+  <canvas id="game" width="480" height="640" aria-label="弾幕シューティングゲーム"></canvas>
+  <div class="controls">
+    <button id="start" class="primary">ゲームスタート</button>
+    <button id="pause">一時停止</button>
+  </div>
+  <div class="hint">画面を指でスライドして移動！ショットは自動発射。</div>
+  <div id="message" aria-live="polite">スタートを押して出撃！</div>
+</main>
+<script>
+(()=>{
+ const canvas=document.getElementById('game'),ctx=canvas.getContext('2d');
+ const W=480,H=640,$=id=>document.getElementById(id);
+ let player,enemies,shots,bullets,particles,boss,score,hp,frame;
+ let running=false,paused=false,raf=0,formationTimer=0,formationName='通常攻撃';
+ const rand=(a,b)=>a+Math.random()*(b-a);
+ const dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
+ function reset(){
+  player={x:240,y:565,r:9,inv:0};enemies=[];shots=[];bullets=[];particles=[];boss=null;
+  score=0;hp=5;frame=0;formationTimer=130;formationName='通常攻撃';paused=false;
+  $('pause').textContent='一時停止';updateHud();draw();
+ }
+ function updateHud(){
+  $('hp').textContent=hp;$('score').textContent=score;$('wave').textContent=formationName;
+ }
+ function spawnEnemy(type,x,y,formation='single',index=0,total=1){
+  const data={
+   scout:{hp:4,r:14,speed:1.05,color:'#ff586e',score:100},
+   sniper:{hp:3,r:13,speed:1.25,color:'#bd83ff',score:150},
+   heavy:{hp:12,r:21,speed:.55,color:'#ffc34d',score:350}
+  }[type];
+  enemies.push({...data,type,x,y,baseX:x,age:0,fire:rand(90,145),formation,index,total});
+ }
+ function formation(){
+  const kind=Math.floor(Math.random()*3);
+  if(kind===0){
+   formationName='横一列編隊';
+   for(let i=0;i<3;i++)spawnEnemy(i===1?'heavy':'scout',160+i*80,-30,'line',i,3);
+  }else if(kind===1){
+   formationName='V字編隊';
+   for(let i=0;i<5;i++){
+    const offset=i-2;
+    spawnEnemy(i===2?'heavy':(i%2?'sniper':'scout'),240+offset*48,-35-Math.abs(offset)*22,'v',i,5);
+   }
+  }else{
+   formationName='挟み撃ち編隊';
+   for(let i=0;i<2;i++){
+    spawnEnemy(i===1?'heavy':'scout',-20-i*20,120+i*70,'left',i,2);
+    spawnEnemy(i===1?'heavy':'sniper',500+i*20,120+i*70,'right',i,2);
+   }
+  }
+  updateHud();
+ }
+ function fireEnemy(e){
+  const dx=player.x-e.x,dy=player.y-e.y,len=Math.hypot(dx,dy)||1;
+  const aimed=speed=>({x:e.x,y:e.y,vx:dx/len*speed,vy:dy/len*speed,r:5,color:'#ff668c'});
+  if(e.type==='scout'){
+   for(const a of [-.12,.12]){
+    const b=aimed(1.8),c=Math.cos(a),s=Math.sin(a);
+    bullets.push({...b,vx:b.vx*c-b.vy*s,vy:b.vx*s+b.vy*c});
+   }
+  }else if(e.type==='sniper')bullets.push(aimed(2.4));
+  else{
+   const angle=Math.atan2(dy,dx);
+   for(let i=-1;i<=1;i++){
+    const a=angle+i*.32;
+    bullets.push({x:e.x,y:e.y,vx:Math.cos(a)*1.6,vy:Math.sin(a)*1.6,r:6,color:'#ffbd50'});
+   }
+  }
+ }
+ function spawnBoss(){
+  boss={x:240,y:90,hp:130,max:130,r:35,age:0,fire:0};
+  formationName='BOSS BATTLE';updateHud();
+ }
+ function burst(x,y,color){
+  for(let i=0;i<7;i++)particles.push({x,y,vx:rand(-2,2),vy:rand(-2,2),life:24,color});
+ }
+ function hitPlayer(){
+  if(player.inv>0)return;
+  hp--;player.inv=100;burst(player.x,player.y,'#7eeaff');updateHud();
+  if(hp<=0){
+   running=false;
+   $('message').textContent='ゲームオーバー！ スコア：'+score;
+   $('start').textContent='もう一度プレイ';
+  }
+ }
+ function update(){
+  frame++;
+  if(player.inv>0)player.inv--;
+  if(frame%10===0)shots.push({x:player.x,y:player.y-12,vy:-8});
+  if(!boss){
+   formationTimer--;
+   if(formationTimer<=0){
+    if(enemies.length<10)formation();
+    formationTimer=420;
+   }
+   if(frame>0&&frame%2200===0)spawnBoss();
+  }
+  for(const e of enemies){
+   e.age++;
+   if(e.formation==='line')e.y+=e.speed;
+   else if(e.formation==='v'){e.y+=e.speed;e.x=e.baseX+Math.sin(e.age*.025)*10;}
+   else if(e.formation==='left'){e.x+=e.speed*1.5;e.y+=.35;}
+   else if(e.formation==='right'){e.x-=e.speed*1.5;e.y+=.35;}
+   else{
+    e.y+=e.speed;
+    if(e.type==='sniper')e.x=e.baseX+Math.sin(e.age*.035)*45;
+   }
+   e.fire--;
+   if(e.fire<=0){fireEnemy(e);e.fire=e.type==='scout'?145:e.type==='sniper'?155:170;}
+  }
+  enemies=enemies.filter(e=>e.y<H+40&&e.x>-70&&e.x<W+70);
+  if(boss){
+   boss.age++;boss.x=240+Math.sin(boss.age*.018)*115;boss.y=85+Math.sin(boss.age*.035)*18;
+   boss.fire--;
+   if(boss.fire<=0){
+    for(let i=0;i<8;i++){
+     const a=i*Math.PI/4+boss.age*.018;
+     bullets.push({x:boss.x,y:boss.y,vx:Math.cos(a)*1.45,vy:Math.sin(a)*1.45,r:5,color:'#ff75e9'});
+    }
+    boss.fire=22;
+   }
+  }
+  for(const s of shots)s.y+=s.vy;
+  shots=shots.filter(s=>s.y>-20);
+  for(const b of bullets){b.x+=b.vx;b.y+=b.vy;}
+  bullets=bullets.filter(b=>b.y<H+20&&b.x>-20&&b.x<W+20);
+  for(const e of [...enemies]){
+   for(const s of shots){
+    if(s.y>-20&&dist(e,s)<e.r+5){
+     e.hp--;s.y=-100;
+     if(e.hp<=0){
+      score+=e.score;burst(e.x,e.y,e.color);
+      enemies=enemies.filter(v=>v!==e);
+     }
+     break;
+    }
+   }
+  }
+  shots=shots.filter(s=>s.y>-20);
+  if(boss){
+   for(const s of shots){
+    if(!boss)break;
+    if(s.y>-20&&dist(boss,s)<boss.r+5){
+     boss.hp--;s.y=-100;
+     if(boss.hp<=0){
+      score+=3000;burst(boss.x,boss.y,'#ff75e9');boss=null;
+      formationName='BOSS撃破！';formationTimer=160;updateHud();
+      break;
+     }
+    }
+   }
+  }
+  shots=shots.filter(s=>s.y>-20);
+  for(const b of bullets)if(dist(player,b)<player.r+b.r)hitPlayer();
+  for(const e of enemies)if(dist(player,e)<player.r+e.r*.65)hitPlayer();
+  bullets=bullets.filter(b=>b.y<H+20&&b.x>-20&&b.x<W+20);
+  for(const p of particles){p.x+=p.vx;p.y+=p.vy;p.life--;}
+  particles=particles.filter(p=>p.life>0);
+  updateHud();
+ }
+ function draw(){
+  ctx.clearRect(0,0,W,H);
+  ctx.fillStyle='#080d20';ctx.fillRect(0,0,W,H);
+  ctx.strokeStyle='rgba(110,140,220,.12)';
+  for(let y=(frame*.8)%40;y<H;y+=40){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke();}
+  for(let i=0;i<32;i++){
+   const x=(i*83)%W,y=(i*137+frame*.35)%H;
+   ctx.fillStyle='rgba(190,210,255,.35)';ctx.fillRect(x,y,2,2);
+  }
+  for(const s of shots){ctx.fillStyle='#8cfaff';ctx.fillRect(s.x-2,s.y-8,4,14);}
+  for(const b of bullets){
+   ctx.beginPath();ctx.fillStyle=b.color;ctx.arc(b.x,b.y,b.r,0,Math.PI*2);ctx.fill();
+   ctx.strokeStyle='rgba(255,255,255,.45)';ctx.stroke();
+  }
+  for(const e of enemies){
+   ctx.save();ctx.translate(e.x,e.y);ctx.fillStyle=e.color;ctx.beginPath();
+   if(e.type==='heavy')ctx.rect(-e.r,-e.r,e.r*2,e.r*2);
+   else{ctx.moveTo(0,e.r);ctx.lineTo(-e.r,-e.r);ctx.lineTo(e.r,-e.r);ctx.closePath();}
+   ctx.fill();ctx.restore();
+   ctx.fillStyle='#28304b';ctx.fillRect(e.x-e.r,e.y-e.r-9,e.r*2,4);
+   ctx.fillStyle='#8affb2';ctx.fillRect(e.x-e.r,e.y-e.r-9,e.r*2*Math.max(0,e.hp/(e.type==='heavy'?12:e.type==='sniper'?3:4)),4);
+  }
+  if(boss){
+   ctx.beginPath();ctx.fillStyle='#a94de0';ctx.arc(boss.x,boss.y,boss.r,0,Math.PI*2);ctx.fill();
+   ctx.strokeStyle='#f5b5ff';ctx.lineWidth=4;ctx.stroke();
+   ctx.fillStyle='#fff';ctx.font='bold 18px sans-serif';ctx.textAlign='center';ctx.fillText('BOSS',boss.x,boss.y+6);
+   ctx.fillStyle='#333';ctx.fillRect(75,22,330,12);
+   ctx.fillStyle='#ef65e8';ctx.fillRect(75,22,330*boss.hp/boss.max,12);
+  }
+  for(const p of particles){
+   ctx.globalAlpha=p.life/24;ctx.fillStyle=p.color;ctx.fillRect(p.x,p.y,4,4);ctx.globalAlpha=1;
+  }
+  if(player&&(player.inv===0||Math.floor(frame/5)%2===0)){
+   ctx.save();ctx.translate(player.x,player.y);ctx.fillStyle='#65eaff';
+   ctx.beginPath();ctx.moveTo(0,-17);ctx.lineTo(-13,13);ctx.lineTo(0,7);ctx.lineTo(13,13);ctx.closePath();ctx.fill();
+   ctx.fillStyle='#fff';ctx.beginPath();ctx.arc(0,-2,4,0,Math.PI*2);ctx.fill();ctx.restore();
+  }
+ }
+ function loop(){
+  if(running&&!paused){update();draw();}
+  raf=requestAnimationFrame(loop);
+ }
+ function start(){
+  if(running)return;
+  reset();running=true;$('message').textContent='出撃中！落ち着いて編隊を突破しよう！';
+  $('start').textContent='もう一度プレイ';
+ }
+ $('start').addEventListener('click',start);
+ $('pause').addEventListener('click',()=>{
+  if(!running)return;
+  paused=!paused;$('pause').textContent=paused?'再開':'一時停止';
+  $('message').textContent=paused?'一時停止中':'出撃中！';
+ });
+ let dragging=false;
+ function movePointer(ev){
+  if(!dragging||!player)return;
+  const r=canvas.getBoundingClientRect();
+  player.x=Math.max(15,Math.min(W-15,(ev.clientX-r.left)*W/r.width));
+  player.y=Math.max(35,Math.min(H-25,(ev.clientY-r.top)*H/r.height));
+ }
+ canvas.addEventListener('pointerdown',ev=>{
+  dragging=true;canvas.setPointerCapture(ev.pointerId);movePointer(ev);
+ });
+ canvas.addEventListener('pointermove',movePointer);
+ canvas.addEventListener('pointerup',()=>dragging=false);
+ canvas.addEventListener('pointercancel',()=>dragging=false);
+ reset();
+ function animate(){if(running&&!paused){update();draw();}raf=requestAnimationFrame(animate);}
+ animate();
+})();
+</script>
+</body>
+</html>
